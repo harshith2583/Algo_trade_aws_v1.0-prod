@@ -1,0 +1,64 @@
+# websocket_utils.py
+from kite_trade import *
+from kiteconnect import KiteTicker
+import time
+from db_utils import (
+    get_trading_symbol
+)
+
+current_price =0
+enctoken = "gL3em0EykHU4shhfPHIzweq35FIUz+xg3B5CdqX9gWDX6wENxZaMxhaxGAq+bT0M2Yvk0RMbqufGZZjvnMhBoavUrgxnSt1hjdxGtzwn98GZ+GAsqdaI0g=="
+kite = KiteApp(enctoken=enctoken)
+def on_ticks(ws, ticks):
+    global current_price
+    if len(ticks) > 0 and 'last_price' in ticks[0]:
+        current_price = ticks[0]['last_price']
+        # Update the GUI label with the current price
+
+        print(f"Updated silver price: {current_price}")
+
+def setup_websocket(enctoken):
+    user_id = kite.profile()["user_id"]
+    kws = KiteTicker(api_key="TradeViaPython", access_token=enctoken + "&user_id=" + user_id)
+
+    kws.on_ticks = lambda ws, ticks: on_ticks(ws, ticks)
+
+    max_retries = 5
+    retry_count = 0
+
+    while retry_count < max_retries:
+        try:
+            print(f"Attempting to connect (Attempt {retry_count + 1}/{max_retries})...")
+            kws.connect(threaded=True)
+
+            # Wait for connection to establish
+            time.sleep(5)
+
+            if kws.is_connected():
+                print("WebSocket: Connected")
+                return kws
+            else:
+                print("WebSocket: Connection failed. Retrying...")
+                retry_count += 1
+                time.sleep(2)  # Wait before retrying
+        except Exception as e:
+            print(f"Error during WebSocket connection: {e}")
+            retry_count += 1
+
+    raise Exception("WebSocket failed to connect after maximum retries.")
+
+
+def set_ltp_mode(kws):
+    tokens = get_trading_symbol("instrument_code")  # return list of ints
+    if isinstance(tokens, int):
+        tokens = [tokens]  # wrap single token into a list
+
+    if kws.is_connected():
+        kws.set_mode(kws.MODE_LTP, [int(tokens)])
+
+    else:
+        print("WebSocket is not connected. Cannot set mode.")
+
+
+def get_current_price():
+    return float(current_price)
