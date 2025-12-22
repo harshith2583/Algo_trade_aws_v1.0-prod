@@ -2,20 +2,31 @@
 from kite_trade import *
 from kiteconnect import KiteTicker
 import time
+'''
 from db_utils import (
     get_trading_symbol
-)
+)'''
 
-current_price =0
-enctoken = "gL3em0EykHU4shhfPHIzweq35FIUz+xg3B5CdqX9gWDX6wENxZaMxhaxGAq+bT0M2Yvk0RMbqufGZZjvnMhBoavUrgxnSt1hjdxGtzwn98GZ+GAsqdaI0g=="
+from db_utils import store_current_price, get_trading_symbol
+
+current_price = 0
+with open("/home/ec2-user/Trade_algo_aws_v2/enctoken.txt", "r") as f:
+    enctoken = f.read().strip()
 kite = KiteApp(enctoken=enctoken)
+
+def get_enctoken():
+    return enctoken
+
+
 def on_ticks(ws, ticks):
     global current_price
     if len(ticks) > 0 and 'last_price' in ticks[0]:
         current_price = ticks[0]['last_price']
+
         # Update the GUI label with the current price
 
         print(f"Updated silver price: {current_price}")
+
 
 def setup_websocket(enctoken):
     user_id = kite.profile()["user_id"]
@@ -61,4 +72,5 @@ def set_ltp_mode(kws):
 
 
 def get_current_price():
+    global current_price
     return float(current_price)

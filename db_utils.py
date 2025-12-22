@@ -1,20 +1,32 @@
-#db_utils.py
+# db_utils.py
 import mysql.connector
 from decimal import Decimal
 from datetime import datetime
+from mysql.connector import pooling
+
+
+dbconfig = {
+    "host": "ec2-13-203-192-195.ap-south-1.compute.amazonaws.com",
+    "user": "Vader",
+    "password": "Vader2508@",
+    "database": "Silver3_db",
+}
+connection_pool = pooling.MySQLConnectionPool(pool_name="silver_pool",
+                                              pool_size=10,
+                                              **dbconfig)
+
 def get_db_connection():
-    """Establish and return a connection to the database."""
-    return mysql.connector.connect(
-        host='localhost',
-        user='ADMIN',
-        password='ADMIN',
-        database='trading_db'
-    )
+    """Get a pooled database connection."""
+    try:
+        return connection_pool.get_connection()
+    except Exception as e:
+        print(f"⚠️ Database connection pool error: {e}")
+        raise
+
 
 def initialize_db():
     """Create tables if they don't exist."""
     conn = get_db_connection()
-    c = conn.cursor()
     # Define table creation statements if needed
 
     conn.commit()
@@ -26,20 +38,22 @@ def store_first_buy_price(first_buy_price):
     """Store the first buy price in the table (if not exists)."""
     conn = get_db_connection()
     cursor = conn.cursor()
-
-    cursor.execute("DELETE FROM buy_prices")  # Ensure only one value exists
-    cursor.execute("INSERT INTO buy_prices VALUES (%s)", (first_buy_price,))
+        
+    cursor.execute("""
+    UPDATE buy_prices SET buy_price = %s
+    """, (first_buy_price,))
 
     conn.commit()
     conn.close()
 
+
 def update_buy_price(next_buy_price):
-    """Update the existing buy price to the next buy price."""
+    """Update the existing buy price, or insert if none exists."""
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    cursor.execute("UPDATE buy_prices SET buy_price = %s", (next_buy_price,))
-
+    # Try updating
+    cursor.execute("UPDATE buy_prices SET buy_price = %s", (float(next_buy_price),))
     conn.commit()
     conn.close()
 
@@ -57,16 +71,7 @@ def fetch_buy_price():
     return row[0] if row else None
 
 
-'''def delete_buy_price():
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    cursor.execute("UPDATE buy_prices SET next_buy_price = NULL")
-
-    conn.commit()
-    conn.close()'''
-
-def save_buy_transaction(buy_price, buy_time, profit_percentage,buy_order_id):
+def save_buy_transaction(buy_price, buy_time, profit_percentage,buy_order_id, buy_quantity):
     """Save a new buy transaction with sellable price and expected profit/loss."""
     # Convert buy_price and profit_percentage to Decimal for consistency
     buy_price_decimal = Decimal(str(buy_price))  # Convert float to Decimal
@@ -74,46 +79,39 @@ def save_buy_transaction(buy_price, buy_time, profit_percentage,buy_order_id):
 
     # Calculate sellable price and expected profit/loss
     sellable_price = buy_price_decimal * (Decimal(1) + profit_percentage_decimal)
-    expected_profit_loss = sellable_price - buy_price_decimal
+    expected_profit_loss = (sellable_price - buy_price_decimal) * buy_quantity
 
     conn = get_db_connection()
     c = conn.cursor()
     c.execute(''' 
-        INSERT INTO buy_transactions (buy_price, buy_time, sellable_price, expected_profit_loss, buy_order_id) 
-        VALUES (%s, %s, %s, %s, %s) 
-    ''', (buy_price_decimal, buy_time, sellable_price, expected_profit_loss, buy_order_id))
+        INSERT INTO buy_transactions (buy_price, buy_time, sellable_price, expected_profit_loss,buy_order_id, buy_quantity) 
+        VALUES (%s, %s, %s, %s, %s, %s) 
+    ''', (buy_price_decimal, buy_time, sellable_price, expected_profit_loss,buy_order_id, buy_quantity))
     conn.commit()
     conn.close()
 
-def save_sell_transaction(buy_id, sell_price, sell_time):
-    """Save a sell transaction linked to a buy transaction."""
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute('''
-    INSERT INTO sell_transactions (buy_id, sell_price, sell_time)
-    VALUES (%s, %s, %s)
-    ''', (buy_id, sell_price, sell_time))
-    conn.commit()
-    conn.close()
-
-def log_transaction_to_all(buy_price, buy_time, sell_price, sell_time, profit_loss, buy_order_id, sell_order_id, sellable_price):
+def log_transaction_to_all(buy_price, buy_time, sell_price, sell_time, profit_loss, buy_order_id, sell_order_id, sellable_price, quantity,
+                                buy_streak):
     """Log all transaction details into the all_transactions table."""
-
+    trading_symbol = get_trading_symbol('symbol_name')
     conn = get_db_connection()
     c = conn.cursor()
     c.execute('''
-    INSERT INTO all_transactions (buy_price, buy_time, sell_price, sell_time, profit_loss ,buy_order_id, sell_order_id,sellable_price)
-    VALUES (%s, %s, %s, %s, %s ,%s, %s,%s)
-    ''', (buy_price, buy_time, sell_price, sell_time, profit_loss , buy_order_id, sell_order_id, sellable_price))
+    INSERT INTO all_transactions (buy_price, buy_time, sell_price, sell_time, profit_loss ,buy_order_id, sell_order_id, sellable_price, quantity
+    ,trading_symbol,buy_streak)
+    VALUES (%s, %s, %s, %s, %s,%s, %s, %s, %s, %s, %s)
+    ''', (buy_price, buy_time, sell_price, sell_time, profit_loss,buy_order_id, sell_order_id, sellable_price, quantity,
+          trading_symbol, buy_streak))
     conn.commit()
     conn.close()
+
 
 def fetch_all_transactions():
     """Fetch all transactions from the all_transactions table."""
     conn = get_db_connection()
     c = conn.cursor()
     c.execute('''
-    SELECT id, buy_price, buy_time, sell_price, sell_time, profit_loss FROM all_transactions
+    SELECT id, buy_price, buy_time, sell_price, sell_time, profit_loss, quantity FROM all_transactions
     ''')
     all_transactions = c.fetchall()
     conn.close()
@@ -124,10 +122,12 @@ def fetch_open_buy_transactions():
     """Fetch all open buy transactions from the database."""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute('''SELECT buy_id, buy_price, buy_time, sellable_price, expected_profit_loss, buy_order_id FROM buy_transactions WHERE status = %s''', ('open',))
+    c.execute('''SELECT buy_id, buy_price, buy_time, sellable_price, expected_profit_loss ,buy_quantity 
+    FROM buy_transactions WHERE status = %s''', ('open',))
     transactions = c.fetchall()
     conn.close()
     return transactions
+
 
 def fetch_buy_order_id(buy_id):
     """Fetch all open buy transactions from the database."""
@@ -141,17 +141,19 @@ def fetch_buy_order_id(buy_id):
     else:
         return None
 
+
 def update_buy_transaction(buy_id):
     """Update a buy transaction to mark it as closed."""
     conn = get_db_connection()
     c = conn.cursor()
     c.execute('''
-    UPDATE buy_transactions 
+    UPDATE buy_transactions
     SET status = 'closed' 
     WHERE buy_id = %s
     ''', (buy_id,))
     conn.commit()
     conn.close()
+
 
 def delete_buy_transaction(buy_id):
     """Delete a buy transaction from the database after it's sold."""
@@ -165,13 +167,12 @@ def delete_buy_transaction(buy_id):
     conn.close()
 
 
-
-def update_sellable_price_in_db(buy_id, new_sellable_price, buy_price):
+def update_sellable_price_in_db(buy_id, new_sellable_price, buy_price, buy_quantity):
     """Update the sellable price in the buy transactions table based on buy_id."""
     conn = get_db_connection()  # Make sure to get a valid DB connection
     cursor = conn.cursor()
     buy_price_decimal = Decimal(str(buy_price))
-    expected_profit_loss = new_sellable_price - buy_price_decimal
+    expected_profit_loss = (new_sellable_price - buy_price_decimal) * buy_quantity
 
     update_query = """
     UPDATE buy_transactions
@@ -183,6 +184,7 @@ def update_sellable_price_in_db(buy_id, new_sellable_price, buy_price):
 
     conn.commit()
     conn.close()
+
 
 def get_sellable_price_from_db(buy_id: int) -> Decimal:
     """Retrieve the sellable price for the given buy transaction from the database.
@@ -202,10 +204,11 @@ def get_sellable_price_from_db(buy_id: int) -> Decimal:
         conn.close()
 
     if result is None:
-        return None
+        return Decimal('0.0')
     return Decimal(result[0])
 
-def save_user_settings(drop_percentage, profit_percentage, first_buy_percentage, max_purchases):
+
+def save_user_settings(drop_percentage, profit_percentage, first_buy_percentage, max_purchases, quantity):
     """Save user settings to the database, replacing any existing settings."""
     conn = get_db_connection()
     c = conn.cursor()
@@ -215,9 +218,9 @@ def save_user_settings(drop_percentage, profit_percentage, first_buy_percentage,
 
     # Insert new settings
     c.execute('''
-    INSERT INTO user_settings (drop_percentage, profit_percentage, first_buy_percentage, max_purchases)
-    VALUES (%s, %s, %s, %s)
-    ''', (drop_percentage, profit_percentage, first_buy_percentage, max_purchases))
+    INSERT INTO user_settings (drop_percentage, profit_percentage, first_buy_percentage, max_purchases,quantity)
+    VALUES (%s, %s, %s, %s, %s)
+    ''', (drop_percentage, profit_percentage, first_buy_percentage, max_purchases, quantity))
 
     conn.commit()
     conn.close()
@@ -230,7 +233,7 @@ def fetch_user_settings():
 
     # Select the most recent settings
     c.execute('''
-    SELECT drop_percentage, profit_percentage, first_buy_percentage, max_purchases
+    SELECT drop_percentage, profit_percentage, first_buy_percentage, max_purchases, quantity
     FROM user_settings
     ORDER BY timestamp DESC LIMIT 1
     ''')
@@ -238,11 +241,11 @@ def fetch_user_settings():
     settings = c.fetchone()
     conn.close()
 
-
     if settings:
         return settings
     else:
-        return (0, 0, 0, 0)
+        return 0, 0, 0, 0, 1
+
 
 def save_trading_symbol(exchange, symbol_name, instrument_code):
     """Save trading symbol details to the database, replacing any existing record."""
@@ -286,7 +289,13 @@ def get_trading_symbol(field=None):
         raise ValueError(f"Invalid field name: {field}")
 
 
-
+def get_active_positions():
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT SUM(buy_quantity) FROM buy_transactions WHERE status = %s", ('open',))
+    result = c.fetchone()
+    conn.close()
+    return result[0] if result[0] is not None else 0
 
 
 def get_profit(date_mode="today"):
@@ -321,3 +330,75 @@ def get_profit(date_mode="today"):
     return round(result, 2)
 
 
+def store_current_price(current_price):
+    conn = get_db_connection()
+    c = conn.cursor()
+
+    c.execute("DELETE FROM current_price")
+
+    c.execute('''
+            INSERT INTO current_price (current_price)
+            VALUES (%s)
+            ''', (current_price,))
+
+    conn.commit()
+    conn.close()
+
+
+def store_manual_action(action_type):
+    """Store a manual action in MySQL (only one row at a time)."""
+    conn = get_db_connection()
+    c = conn.cursor()
+
+    # Optional: clear previous action to keep only one row
+    c.execute("DELETE FROM manual_actions")
+
+    # Insert new action
+    c.execute(
+        "INSERT INTO manual_actions (action_type) VALUES (%s)",
+        (action_type,)
+    )
+
+    conn.commit()
+    conn.close()
+
+
+def fetch_manual_action():
+    """Fetch the latest manual action (if any)."""
+    conn = get_db_connection()
+    c = conn.cursor()
+
+    c.execute("SELECT action_type FROM manual_actions LIMIT 1")
+    row = c.fetchone()
+
+    conn.close()
+    return row[0] if row else None
+
+
+def clear_manual_action():
+    """Delete any stored manual action."""
+    conn = get_db_connection()
+    c = conn.cursor()
+
+    c.execute("DELETE FROM manual_actions")
+
+    conn.commit()
+    conn.close()
+
+def get_buy_id(buy_order_id):
+    conn = get_db_connection()
+    c = conn.cursor()
+
+    try:
+        # Use a tuple for parameterized query
+        c.execute("SELECT buy_id FROM buy_transactions WHERE buy_order_id = %s", (buy_order_id,))
+        result = c.fetchone()  # Fetch a single result (since buy_order_id should be unique)
+        return result[0] if result else None
+
+    except Exception as e:
+        print(f"Error fetching sellable_price for buy_order_id {buy_order_id}: {e}")
+        return None
+
+    finally:
+        c.close()
+        conn.close()

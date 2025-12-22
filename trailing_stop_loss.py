@@ -1,4 +1,4 @@
-#trailn_stop_loss.py
+# trailing_stop_loss.py
 
 from decimal import Decimal
 
@@ -16,7 +16,8 @@ class TrailingStopLoss:
         self.profit_percentage = Decimal(profit_percentage)
         self.buy_id = buy_id
         self.buy_price = Decimal(buy_price)
-        self.first_increment_completed = False  # This flag will ensure no sell is triggered until price surpasses sellable price
+        self.first_increment_completed = False
+        # This flag will ensure no sell is triggered until price surpasses sellable price
         self.triggered = False
 
     def update_trailing_stop_loss(self, current_price):
@@ -25,7 +26,7 @@ class TrailingStopLoss:
         The trailing logic only activates after the cur price has crossed the initial sellable price.
         :param current_price: The current market price.
         """
-        current_price = Decimal(current_price)
+        current_price = Decimal(str(current_price))
 
         # First increment logic: Check if the current price has crossed the initial sellable price
         if not self.first_increment_completed and current_price > self.sellable_price:
@@ -35,7 +36,9 @@ class TrailingStopLoss:
         # Trailing logic: Only update sellable price if current price is higher than the existing sellable price
         # and the first increment has been completed.
         if self.first_increment_completed and current_price > self.sellable_price:
-            new_sellable_price = current_price * (Decimal(1) - (self.profit_percentage/4))
+            # Ensure Decimal division
+            profit_fraction = self.profit_percentage / Decimal("4")
+            new_sellable_price = current_price * (Decimal("1") - profit_fraction)
             if new_sellable_price > self.sellable_price:
                 self.sellable_price = new_sellable_price
                 print(f"Updated trailing sellable price for buy_id {self.buy_id} to {self.sellable_price}")
@@ -47,7 +50,7 @@ class TrailingStopLoss:
         :param current_price: The current market price.
         :return: True if a sell should be triggered, False otherwise.
         """
-        current_price = Decimal(current_price)
+        current_price = Decimal(str(current_price))
 
         # Sell should only trigger if the first increment has been crossed
         if self.first_increment_completed and current_price < self.sellable_price:
